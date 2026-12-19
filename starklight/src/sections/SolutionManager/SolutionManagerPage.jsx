@@ -726,7 +726,7 @@ export default function SolutionManagerPage() {
               <button
                 onClick={() => forgeAll(pickedList)}
                 disabled={running}
-                className="flex items-center gap-1.5 text-sm font-semibold px-4 py-2.5 rounded-lg bg-gradient-to-r from-indigo-500 to-violet-500 hover:opacity-90 disabled:opacity-40"
+                className="press-3d flex items-center gap-1.5 text-sm font-semibold px-4 py-2.5 rounded-lg bg-gradient-to-r from-indigo-500 to-violet-500 hover:opacity-90 disabled:opacity-40"
               >
                 {running ? <Loader2 size={15} className="animate-spin" /> : <Hammer size={15} />}
                 Generate &amp; verify — {languages.join(', ')}
@@ -749,7 +749,7 @@ export default function SolutionManagerPage() {
               <button
                 onClick={pushAllVerified}
                 disabled={running || !tally.verified}
-                className="flex items-center gap-1.5 text-sm font-semibold px-4 py-2.5 rounded-lg bg-gradient-to-r from-emerald-600 to-green-600 hover:opacity-90 disabled:opacity-40"
+                className="press-3d flex items-center gap-1.5 text-sm font-semibold px-4 py-2.5 rounded-lg bg-gradient-to-r from-emerald-600 to-green-600 hover:opacity-90 disabled:opacity-40"
               >
                 <UploadCloud size={15} /> Push all verified ({tally.verified})
               </button>

@@ -4,16 +4,34 @@ QC and content tooling for the Examly / iamneo assessment portal
 (`api.examly.io`). Replaces a lot of manual clicking through the portal's own
 admin UI.
 
-Three sections:
+Sections:
 
 | Route | Section | What it does |
 |---|---|---|
 | `/test-qc` | **Test Quality Check** | Open a published test, run the AI QC rubric section-by-section, get pasteable fixes, export Excel |
 | `/topic-alignment` | **Topic Alignment** | Check a test or question bank against an allowed/restricted topic scope. Every completed report is saved to history for later download |
 | `/solutions` | **Solution Manager** | Add or replace a solution in another language — generated, **actually compiled and run** against the real test cases, auto-fixed from real failures, then pushed |
+| `/qb-organiser` | **QB Organiser** | Move questions out of one bank into banks you already created — name each bank, list its question numbers |
+| `/test-languages` | **Test Languages** | See which languages each coding question in a test actually has enabled, including any offered with no solution behind them |
+| `/clone-test` | **Clone Test** | Copy a test keeping only the questions you choose, section by section — or edit one in place (overwrite is gated behind typing the test name) |
+| `/manual-packing` | **Manual Test Packing** | Build a test by hand from question banks, or edit an existing one — search, move questions across, preview, publish |
+| `/smart-packing` | **Smart Test Packing** | The same packing wizard, with a topic scope per section (or one common scope) — each bank you load is filtered to just the questions that match before you browse it |
+| `/mcq-uploader` | **MCQ Uploader** | Create single-answer MCQs in a bank from numbered plain text, in a **Without code** mode (text-only) or **With code** mode (one code snippet per question). Every row is parsed and checked before anything is sent; dry run, retry and a CSV log are built in |
+| `/qb-manager` | **QB Manager** | Type a creator's name and choose them from the dropdown (required; the list is built from every bank in the portal, any date). Their banks are then fetched by creator ID, as the portal does. Optional date range (calendar or presets) and optional QB name; leaving the QB name empty shows all of their banks. Lists each bank's name and question count. Copy as two Excel columns or download a tab-separated .txt. Per bank: rename (pencil), move questions to another bank, delete. A "questions in no test" view per bank lists questions not used in any test and deletes the ticked ones. An "Empty banks" tab bulk-deletes the chosen creators' banks with 0 questions, re-checking each is still empty first |
 
 Auth is a JWT access token pasted on the sign-in screen. It lives in memory
 for that tab only and is never persisted.
+
+## Performance
+
+Sections are code-split: each one downloads only when first opened, and the
+nav prefetches a section's code on hover so the click itself usually has
+nothing left to wait for. The initial bundle is ~389 kB (126 kB gzipped),
+down from ~847 kB when everything shipped together — the 317 kB spreadsheet
+library now loads only when an export actually runs.
+
+Animations respect the OS "reduce motion" setting; decorative loops and hover
+lifts switch off while functional transitions stay.
 
 ---
 

@@ -459,6 +459,256 @@ export function isForgeable(q) {
   return q?.question_type === 'programming' && testCasesOf(q).length > 0;
 }
 
+// ---- QB Organiser ----
+
+// The portal's `question_type` values vs. what the questionMove endpoint wants
+// for its positional `q_type` parameter.
+//
+// CONFIRMED: programming -> "programming" (from a live capture).
+// The MCQ and fillup values are NOT confirmed — they follow the same
+// bare-noun pattern, which is the obvious reading, but nothing has verified
+// them. Moves are batched one type at a time so a wrong value here can only
+// ever affect that single batch, and a failed batch is retried once using the
+// raw question_type before giving up.
+export const MOVE_TYPE_GUESSED = { mcq: true, fillup: true, programming: false };
+
+export function moveTypeFor(questionType) {
+  const t = String(questionType || '').toLowerCase();
+  if (t.includes('programming')) return 'programming';
+  if (t.includes('mcq')) return 'mcq';
+  if (t.includes('fillup')) return 'fillup';
+  return t || 'programming';
+}
+
+export function typeSlugFor(questionType) {
+  const t = moveTypeFor(questionType);
+  return t === 'programming' ? 'code' : t;
+}
+
+// Parse a question-number list. Deliberately forgiving: commas, spaces, and
+// ranges all work, since these are typed by hand or pasted from an AI answer.
+//   "1, 4, 7"  "1 4 7"  "1-5, 9, 12-14"
+// Returns { nums, bad } — `bad` holds anything that wasn't a number so the UI
+// can say exactly what it couldn't read rather than silently dropping it.
+export function parseQuestionNumbers(text) {
+  const nums = [];
+  const bad = [];
+  // Accept an optional "Q"/"q" prefix — the chips on screen are labelled Q1,
+  // Q2… so typing back exactly what you see is the natural thing to do, and
+  // rejecting it as unreadable was a real source of confusion. Also tolerate
+  // spaces around a range's dash ("1 - 5" as well as "1-5").
+  const normalised = String(text || '').replace(/\s*-\s*/g, '-');
+  const parts = normalised.split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
+  for (const part of parts) {
+    const range = part.match(/^[Qq]?(\d+)-[Qq]?(\d+)$/);
+    if (range) {
+      let a = +range[1], b = +range[2];
+      if (a > b) { const t = a; a = b; b = t; } // tolerate a reversed range
+      for (let i = a; i <= b; i++) nums.push(i);
+      continue;
+    }
+    const single = part.match(/^[Qq]?(\d+)$/);
+    if (single) nums.push(+single[1]);
+    else bad.push(part);
+  }
+  return { nums: [...new Set(nums)], bad };
+}
+
+// Parse a pasted plan of "ML_Regression - 1, 4, 7" lines.
+//
+// Separator handling matters here: question ranges use hyphens too ("7-10"),
+// so a bare "-" split would cut in the wrong place. The rule is the FIRST
+// spaced hyphen (" - "), falling back to the last colon for ":" style lines.
+// Blank lines and headings with no separator are skipped, not treated as errors.
+export function parsePastedPlan(text) {
+  const rows = [];
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+
+    let name, numbers;
+    const dash = line.indexOf(' - ');
+    if (dash !== -1) {
+      name = line.slice(0, dash);
+      numbers = line.slice(dash + 3);
+    } else {
+      const colon = line.lastIndexOf(':');
+      if (colon === -1) continue;
+      name = line.slice(0, colon);
+      numbers = line.slice(colon + 1);
+    }
+
+    name = name.trim().replace(/^[-*\d.\s]+/, ''); // strip bullet/number prefixes
+    numbers = numbers.trim();
+    if (!name || !numbers) continue;
+    rows.push({ name, numbersText: numbers });
+  }
+  return rows;
+}
+
+// The prompt the user pastes into an AI chat along with their question list.
+// Deliberately short: its whole job is to teach the output format, so the
+// answer can be pasted straight back into the destinations box. No options —
+// the AI works out the language and the topics from the questions themselves.
+export const SEGREGATION_PROMPT = [
+  'Group every question in the attached content into topic-wise question banks.',
+  '',
+  'For each question, determine:',
+  '- Language/subject: GenAi, ML, Java, Python, C, Cpp, DSA, Aptitude, etc.',
+  '- Type: MCQ, COD, or Fillups (COD = coding questions)',
+  '- Topic: a short, common name a syllabus or textbook chapter would use',
+  '  (Operators, Conditional Statements, Loops, Arrays, Strings, OOP,',
+  '  Collections, Exception Handling, Regression, Clustering, ...).',
+  '  Not narrow ones like \'ternary operator precedence\'.',
+  '',
+  'Rules:',
+  '- Read ALL questions present in the attachment. Before answering, count the',
+  '  total number of questions and make sure every number from 1 to that total',
+  '  appears exactly once across the banks. Do not drop, repeat, or stop early.',
+  '- Prefer fewer, broader topics over many narrow ones.',
+  '- Merge related ideas: if/else and switch are both Conditional Statements;',
+  '  for/while/do-while are all Loops.',
+  '- Questions of different types go in separate banks, even on the same topic.',
+  '',
+  'Output one line per bank and nothing else — no preamble, no counts, no',
+  'bullets, no code fences:',
+  '',
+  '<Language>_<Type>_<Topic> - 1, 2, 3',
+  '',
+  'Example:',
+  'ML_MCQ_Regression - 1, 4, 9',
+  'ML_MCQ_Clustering - 2, 3, 7, 8',
+  'Java_COD_Loops - 5, 6, 10',
+  'Python_COD_Conditional Statements - 11, 12',
+  '',
+  'QUESTIONS:'
+].join('\n');
+
+// ---- Test section parsing (shared by Test QC, Test Languages, Clone Test) ----
+// CONFIRMED shape of GET /api/questions/test/{id}: an array of sections, each
+// holding full question objects under non_group_questions / group_questions.
+export function parseTestSections(root) {
+  const arr = Array.isArray(root) ? root
+    : Array.isArray(root?.results) ? root.results
+    : Array.isArray(root?.data) ? root.data : null;
+  if (!arr) return [];
+  const out = [];
+  for (const section of arr) {
+    if (!section || typeof section !== 'object') continue;
+    const name = section.name || 'Section';
+    const list = [
+      ...(Array.isArray(section.non_group_questions) ? section.non_group_questions : []),
+      ...(Array.isArray(section.group_questions) ? section.group_questions : [])
+    ];
+    for (const q of list) {
+      if (q && q.q_id) out.push({ section: name, q });
+    }
+  }
+  return out;
+}
+
+// Group parsed rows into sections, numbering each section's questions from 1.
+// Numbering restarts per section to match how sections are shown everywhere
+// else — "keep 1, 4 from Coding" stays unambiguous in a multi-section test.
+export function groupTestRowsBySection(rows, sectionOrder) {
+  const bySection = {};
+  rows.forEach(r => { (bySection[r.section] = bySection[r.section] || []).push(r.q); });
+  const names = Array.isArray(sectionOrder) && sectionOrder.length
+    ? sectionOrder
+    : Object.keys(bySection);
+  return names.map(name => {
+    const qs = bySection[name] || [];
+    qs.forEach((q, i) => { q._qNum = i + 1; q._section = name; });
+    return { name, questions: qs };
+  });
+}
+
+// ---- Which languages a coding question has enabled ----
+// Two sources, kept separate because they can disagree:
+//   - programming_question.solution[] : one entry per language that actually
+//     has code written. Reliable, and it marks which is "best".
+//   - programming_question.multilanguage : the portal's enabled-language list.
+//     NOT returned by every endpoint, so it's only a cross-check.
+// A language enabled with no solution behind it is worth surfacing — students
+// would be offered it with no reference solution.
+export function languagesOf(q) {
+  const pq = q?.programming_question;
+  if (!pq) return null; // not a coding question
+
+  const withSolutions = [];
+  let best = null;
+  if (Array.isArray(pq.solution)) {
+    for (const sol of pq.solution) {
+      if (!sol?.language) continue;
+      const data = Array.isArray(sol.solutiondata) ? sol.solutiondata : [];
+      if (data.some(sd => sd?.solution)) withSolutions.push(sol.language);
+      if (data.some(sd => sd?.solutionbest && sd.solution)) best = sol.language;
+    }
+  }
+
+  const declared = Array.isArray(pq.multilanguage) ? pq.multilanguage.filter(Boolean) : null;
+  let missing = [];
+  if (declared) {
+    const have = new Set(withSolutions.map(l => String(l).toLowerCase()));
+    missing = declared.filter(l => !have.has(String(l).toLowerCase()));
+  }
+  return { withSolutions, best, declared, missing };
+}
+
+// The department array a newly created bank should inherit. The QB search
+// response carries the source bank's own `history[0].b_d_id`, which is exactly
+// the shape /api/questionbank/create expects — so a bank made from here lands
+// in the same departments as the one it came from.
+export function departmentsOfQb(qb) {
+  if (!qb) return null;
+  const fromHistory = Array.isArray(qb.history) && qb.history.length && qb.history[0].b_d_id;
+  if (Array.isArray(fromHistory) && fromHistory.length) return fromHistory;
+
+  // Fallback: rebuild it from the `branches` array, which carries the same ids
+  // under different key names.
+  if (Array.isArray(qb.branches) && qb.branches.length) {
+    return qb.branches.map(b => ({
+      label: [b.school_branches?.branch_name, b.school_branch_departments?.department_name].filter(Boolean).join(' - '),
+      value: b.department_id,
+      branch_id: b.branch_id,
+      school_id: b.school_id,
+      department_id: b.department_id
+    }));
+  }
+  return null;
+}
+
+// ---- QB name prefixes ----
+// The three product prefixes banks are named under. A bank name ends up as
+// e.g. "Neopat_ML_MCQ_Clustering" — prefix + whatever the topic plan produced.
+export const QB_PREFIXES = ['Neopat_', 'Neocolab_', 'Neocolab_Assessment_'];
+
+// Apply a prefix without doubling it up: a name that already starts with ANY
+// known prefix has it swapped rather than stacked, so switching between them
+// (or re-applying the same one) never yields "Neopat_Neocolab_ML_MCQ_Loops".
+export function applyQbPrefix(name, prefix) {
+  const bare = stripQbPrefix(name);
+  if (!prefix) return bare;
+  return prefix + bare;
+}
+
+export function stripQbPrefix(name) {
+  let s = String(name || '').trim();
+  // Longest first, so "Neocolab_Assessment_" wins over "Neocolab_".
+  const byLength = [...QB_PREFIXES].sort((a, b) => b.length - a.length);
+  for (const p of byLength) {
+    if (s.toLowerCase().startsWith(p.toLowerCase())) return s.slice(p.length);
+  }
+  return s;
+}
+
+// Which prefix a name currently carries, or '' for none.
+export function detectQbPrefix(name) {
+  const s = String(name || '').trim().toLowerCase();
+  const byLength = [...QB_PREFIXES].sort((a, b) => b.length - a.length);
+  return byLength.find(p => s.startsWith(p.toLowerCase())) || '';
+}
+
 // ---- Detect a debug-type question. Primary signal: the REAL question bank name (`_qb_name`,
 // never overwritten by section grouping — see groupBySection above) containing "debug"
 // anywhere. Secondary signal, used when `_qb_name` isn't available (e.g. Test QC's bulk

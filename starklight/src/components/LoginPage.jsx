@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
-import { KeyRound, ArrowRight, ShieldCheck, Sun, Moon, Telescope, Code2, Lock } from 'lucide-react'
+import { KeyRound, ArrowRight, ShieldCheck, Sun, Moon, Telescope, Code2, Lock,
+  ClipboardList, Wand2, FolderTree, Languages, Copy, FileUp, ListChecks } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { useToast } from '../context/ToastContext'
 import { useTheme } from '../context/ThemeContext'
@@ -8,12 +9,21 @@ import { decodeJwtPayload } from '../lib/api'
 import LoginTransition from './LoginTransition'
 import Logo from './Logo'
 
-// Kept in step with the three sections in App.jsx — this is the first thing
-// anyone sees, so it must not advertise features that no longer exist.
+// Kept in step with the sections in App.jsx — this is the first thing anyone
+// sees, so it must not advertise features that don't exist, or omit ones that
+// do. Shown as a compact wrap rather than a fixed 3-up grid so the row stays
+// tidy as sections are added.
 const FEATURES = [
-  { icon: ShieldCheck, label: 'Quality check', tint: 'text-indigo-300' },
-  { icon: Telescope, label: 'Topic alignment', tint: 'text-violet-300' },
-  { icon: Code2, label: 'Solution manager', tint: 'text-emerald-300' }
+  { icon: ShieldCheck, label: 'Test QC', tint: 'text-indigo-300' },
+  { icon: Telescope, label: 'Topic Alignment', tint: 'text-violet-300' },
+  { icon: Code2, label: 'Solutions', tint: 'text-emerald-300' },
+  { icon: ClipboardList, label: 'Manual Packing', tint: 'text-sky-300' },
+  { icon: Wand2, label: 'Smart Packing', tint: 'text-fuchsia-300' },
+  { icon: FolderTree, label: 'QB Organiser', tint: 'text-amber-300' },
+  { icon: Languages, label: 'Test Languages', tint: 'text-cyan-300' },
+  { icon: Copy, label: 'Clone Test', tint: 'text-rose-300' },
+  { icon: FileUp, label: 'MCQ Uploader', tint: 'text-lime-300' },
+  { icon: ListChecks, label: 'QB Manager', tint: 'text-blue-300' }
 ]
 
 export default function LoginPage() {
@@ -102,22 +112,27 @@ export default function LoginPage() {
               <h1 className="text-[1.7rem] font-extrabold tracking-tight text-body-app">
                 Stark<span className="text-indigo-400">light</span>
               </h1>
-              <p className="text-sm text-muted mt-1.5">Quality check, topic alignment and solutions for the Examly portal.</p>
+              <p className="text-sm text-muted mt-1.5 leading-relaxed">
+                Question-bank and test tooling for the Examly portal.
+              </p>
             </div>
 
-            <div className="relative mb-2">
-              <KeyRound size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted2 pointer-events-none" />
-              <input
-                type="password"
-                value={value}
-                onChange={e => { setValue(e.target.value); setError('') }}
-                onKeyDown={e => e.key === 'Enter' && handleEnter()}
-                placeholder="Paste your access token"
-                className="input"
-                style={{ paddingLeft: '2.5rem', paddingTop: '0.7rem', paddingBottom: '0.7rem' }}
-                autoFocus
-              />
-            </div>
+            <label className="block mb-2">
+              <span className="text-xs text-muted mb-1.5 block">Access token</span>
+              <div className="relative">
+                <KeyRound size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted2 pointer-events-none" />
+                <input
+                  type="password"
+                  value={value}
+                  onChange={e => { setValue(e.target.value); setError('') }}
+                  onKeyDown={e => e.key === 'Enter' && handleEnter()}
+                  placeholder="Paste the JWT from the portal"
+                  className="input"
+                  style={{ paddingLeft: '2.5rem', paddingTop: '0.75rem', paddingBottom: '0.75rem' }}
+                  autoFocus
+                />
+              </div>
+            </label>
 
             {error && (
               <motion.p
@@ -149,22 +164,22 @@ export default function LoginPage() {
               Enter Starklight <ArrowRight size={17} />
             </motion.button>
 
-            <div className="grid grid-cols-3 gap-2 mt-8 pt-6 border-t border-theme">
-              {FEATURES.map((f, i) => (
-                <motion.div
-                  key={f.label}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.3 + i * 0.1 }}
-                  whileHover={{ y: -3 }}
-                  className="flex flex-col items-center gap-2 text-center"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-panel border border-theme flex items-center justify-center">
-                    <f.icon size={16} className={f.tint} />
-                  </div>
-                  <span className="text-[10px] text-muted2 leading-tight">{f.label}</span>
-                </motion.div>
-              ))}
+            <div className="mt-7 pt-5 border-t border-theme">
+              <p className="text-[11px] text-muted2 mb-3">Included tools</p>
+              <div className="flex flex-wrap gap-1.5">
+                {FEATURES.map((f, i) => (
+                  <motion.span
+                    key={f.label}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.25 + i * 0.05 }}
+                    className="flex items-center gap-1.5 text-[11px] text-muted bg-panel border border-theme rounded-lg px-2 py-1.5"
+                  >
+                    <f.icon size={12} className={f.tint} />
+                    {f.label}
+                  </motion.span>
+                ))}
+              </div>
             </div>
           </div>
         </div>

@@ -184,6 +184,33 @@ async function proxyGet(upstreamUrl, req, res) {
 app.post('/api/questionbanks', (req, res) => proxyPost(EXAMLY_QB_API, req, res));
 app.post('/api/questions', (req, res) => proxyPost(EXAMLY_QUESTIONS_API, req, res));
 
+// ---- MCQ Uploader: create one single-answer MCQ ----
+// Endpoint confirmed from a live capture (POST /api/mcq_question/create ->
+// { success: true, message: "MCQ question Created", q_id }). The payload keys
+// match a portal capture of a hand-made question (see the MCQ Uploader parser).
+// These checks guard the fields whose absence makes the portal file a question
+// in the wrong place or reject it with an unhelpful message. The client sends
+// one question per call, so one bad row never takes the rest of a batch down.
+const EXAMLY_MCQ_CREATE_API = 'https://api.examly.io/api/mcq_question/create';
+app.post('/api/mcq/create', (req, res) => {
+  const b = req.body || {};
+  const problems = [];
+  if (b.question_type !== 'mcq_single_correct') problems.push('question_type must be "mcq_single_correct"');
+  if (!b.question_data || typeof b.question_data !== 'string') problems.push('question_data is required');
+  if (!Array.isArray(b.options) || b.options.length < 2) problems.push('at least 2 options are required');
+  const ans = b.answer && Array.isArray(b.answer.args) && b.answer.args[0];
+  if (!ans) problems.push('answer.args[0] is required');
+  else if (Array.isArray(b.options) && !b.options.some(o => o && o.text === ans)) {
+    problems.push('answer.args[0] must be identical to one option text');
+  }
+  ['qb_id', 'subject_id', 'topic_id', 'sub_topic_id', 'createdBy'].forEach(k => {
+    if (!b[k]) problems.push(k + ' is required');
+  });
+  if (problems.length) return res.status(400).json({ error: 'Invalid MCQ payload: ' + problems.join('; ') });
+  console.log('[MCQ] create -> qb ' + b.qb_id + (String(b.question_data).includes('$$$examly') ? ' (with code)' : ' (no code)'));
+  return proxyPost(EXAMLY_MCQ_CREATE_API, req, res);
+});
+
 // ---- Test creation proxy ----
 app.post('/api/test', (req, res) => proxyPost(EXAMLY_TEST_API, req, res));
 app.put('/api/test/:id', (req, res) => proxyPut(EXAMLY_TEST_API + '/' + req.params.id, req, res));
@@ -1789,6 +1816,310 @@ app.put('/api/question-solution/:id', async (req, res) => {
   }
 });
 
+// ==========================================================================
+// QB ORGANISER — split one mixed question bank into topic-based banks.
+//
+// Endpoints below are all CONFIRMED from live Network-tab captures.
+// ==========================================================================
+
+const EXAMLY_QB_CREATE_API = 'https://api.examly.io/api/questionbank/create';
+const EXAMLY_QB_UPDATE_API = 'https://api.examly.io/api/questionbanks/singleUpdate';
+const EXAMLY_QUESTION_MOVE_API = 'https://api.examly.io/api/questionMove';
+
+// The create response nests the new bank several `data` levels deep:
+//   { statusCode, data: { success, message, data: { data: { ..., qb_id } } } }
+// Rather than hard-coding that path (which would break on any shape change),
+// walk the response for the first qb_id we find.
+function findQbId(node, depth) {
+  depth = depth || 0;
+  if (!node || typeof node !== 'object' || depth > 8) return null;
+  if (typeof node.qb_id === 'string' && node.qb_id) return node.qb_id;
+  for (const key of Object.keys(node)) {
+    const found = findQbId(node[key], depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+// POST /api/qb/create  { qb_name, b_d_id, visibility? }
+// Body copied field-for-field from a confirmed capture of the portal's own
+// create call. b_d_id is the department array, forwarded untouched.
+app.post('/api/qb/create', async (req, res) => {
+  try {
+    const token = req.headers['authorization'];
+    if (!token) return res.status(400).json({ error: 'Missing Authorization header' });
+
+    const { qb_name, b_d_id, visibility } = req.body || {};
+    if (!qb_name) return res.status(400).json({ error: '"qb_name" is required' });
+    if (!Array.isArray(b_d_id) || !b_d_id.length) {
+      return res.status(400).json({ error: '"b_d_id" (department array) is required' });
+    }
+
+    const body = {
+      qb_name,
+      qb_code: null,
+      qb_description: null,
+      tags: [],
+      b_d_id,
+      departmentChanged: true,
+      mainDepartmentUser: true,
+      price: 0,
+      visibility: visibility || 'Within Department'
+    };
+
+    const created = await callUpstream(EXAMLY_QB_CREATE_API, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json, text/plain, */*',
+        'Authorization': token
+      },
+      body: JSON.stringify(body)
+    });
+
+    if (created.failed || created.status >= 400) {
+      return res.status(created.status || 502).json({
+        error: 'Portal refused to create the question bank',
+        details: created.body
+      });
+    }
+
+    const qb_id = findQbId(created.body);
+    if (!qb_id) {
+      // Without an id there is nothing to move into, so this is fatal for the
+      // caller — say so rather than reporting a hollow success.
+      return res.status(502).json({
+        error: 'Bank was created but no qb_id could be found in the response',
+        details: created.body
+      });
+    }
+
+    // The portal's own UI fires singleUpdate immediately after create with the
+    // same body. Mirrored here so a bank made by this tool is identical to one
+    // made by hand. A failure is non-fatal: the bank exists and is usable.
+    let updateWarning = null;
+    try {
+      const upd = await callUpstream(EXAMLY_QB_UPDATE_API + '/' + encodeURIComponent(qb_id), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json, text/plain, */*',
+          'Authorization': token
+        },
+        body: JSON.stringify(body)
+      });
+      if (upd.failed || upd.status >= 400) updateWarning = 'singleUpdate returned ' + upd.status;
+    } catch (e) {
+      updateWarning = e.message;
+    }
+
+    console.log('[QB-CREATE] ' + qb_name + ' -> ' + qb_id);
+    res.json({ ok: true, qb_id, qb_name, updateWarning });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Question bank creation failed', details: err.message });
+  }
+});
+
+// POST /api/qb/move  { q_ids: [], q_types: [], qb_id, current_qb_id }
+//
+// Upstream is a GET with everything in the query string (yes, a mutating GET
+// — that is what the portal does). Exposed here as a POST so long ID lists
+// travel in a body instead of our own URL.
+//
+// q_type is POSITIONAL: it must line up index-for-index with q_id. The
+// client sends one batch per question type so a mismatch can't scramble a
+// mixed request.
+app.post('/api/qb/move', async (req, res) => {
+  try {
+    const token = req.headers['authorization'];
+    if (!token) return res.status(400).json({ error: 'Missing Authorization header' });
+
+    const { q_ids, q_types, qb_id, current_qb_id } = req.body || {};
+    if (!Array.isArray(q_ids) || !q_ids.length) return res.status(400).json({ error: '"q_ids" must be a non-empty array' });
+    if (!Array.isArray(q_types) || q_types.length !== q_ids.length) {
+      return res.status(400).json({ error: '"q_types" must be the same length as "q_ids" (it is positional)' });
+    }
+    if (!qb_id) return res.status(400).json({ error: '"qb_id" (destination) is required' });
+    if (!current_qb_id) return res.status(400).json({ error: '"current_qb_id" (source) is required' });
+    if (qb_id === current_qb_id) return res.status(400).json({ error: 'Source and destination bank are the same' });
+
+    const url = EXAMLY_QUESTION_MOVE_API +
+      '?q_id=' + q_ids.map(encodeURIComponent).join(',') +
+      '&q_type=' + q_types.map(encodeURIComponent).join(',') +
+      '&qb_id=' + encodeURIComponent(qb_id) +
+      '&current_qb_id=' + encodeURIComponent(current_qb_id);
+
+    const r = await callUpstream(url, {
+      method: 'GET',
+      headers: { 'Accept': 'application/json, text/plain, */*', 'Authorization': token }
+    });
+
+    if (r.failed || r.status >= 400) {
+      return res.status(r.status || 502).json({
+        error: 'Portal refused the move',
+        moved: 0,
+        details: r.body
+      });
+    }
+
+    // The portal answers {success:true, message:"Question successfully moved"}.
+    // Treat anything without success:true as a failure rather than assuming
+    // HTTP 200 means the questions actually moved.
+    const ok = r.body && (r.body.success === true || (r.body.data && r.body.data.success === true));
+    if (!ok) {
+      return res.status(502).json({ error: 'Move did not report success', moved: 0, details: r.body });
+    }
+
+    console.log('[QB-MOVE] ' + q_ids.length + ' question(s) ' + current_qb_id + ' -> ' + qb_id);
+    res.json({ ok: true, moved: q_ids.length, q_ids, details: r.body });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Question move failed', moved: 0, details: err.message });
+  }
+});
+
+// True only when the portal says so in the body: HTTP 200 alone is not proof.
+function portalSaysSuccess(body) {
+  return !!(body && (body.success === true || (body.data && body.data.success === true)));
+}
+
+// POST /api/qb/rename/:qb_id
+//   { qb_name, b_d_id, visibility, tags, price, qb_code, qb_description, oldUpdatedAt }
+// Upstream: POST /api/questionbanks/singleUpdate/{qb_id}. Body copied field for
+// field from a confirmed capture of the portal's own edit-and-save. singleUpdate
+// REPLACES the bank's settings, so the client sends the bank's current values
+// (from the bank listing) and only qb_name differs. oldUpdatedAt is the bank's
+// current updatedAt: the portal uses it to refuse a save over a newer edit.
+// Confirmed reply: { statusCode: 200, data: { success: true, message: "Questionbank updated" } }
+app.post('/api/qb/rename/:qb_id', async (req, res) => {
+  try {
+    const token = req.headers['authorization'];
+    if (!token) return res.status(400).json({ error: 'Missing Authorization header' });
+    const qb_id = req.params.qb_id;
+    const b = req.body || {};
+    const qb_name = String(b.qb_name || '').trim();
+    if (!qb_name) return res.status(400).json({ error: 'The new bank name is empty' });
+    if (!Array.isArray(b.b_d_id) || !b.b_d_id.length) {
+      return res.status(400).json({ error: 'The bank\'s departments (b_d_id) are missing, so it cannot be saved safely' });
+    }
+    if (!b.visibility) return res.status(400).json({ error: 'The bank\'s visibility is missing' });
+
+    const body = {
+      qb_name,
+      qb_code: b.qb_code ?? null,
+      qb_description: b.qb_description ?? null,
+      tags: Array.isArray(b.tags) ? b.tags : [],
+      b_d_id: b.b_d_id,
+      departmentChanged: true,
+      mainDepartmentUser: true,
+      oldUpdatedAt: b.oldUpdatedAt,
+      price: b.price ?? 0,
+      visibility: b.visibility
+    };
+    const r = await callUpstream(EXAMLY_QB_UPDATE_API + '/' + encodeURIComponent(qb_id), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/plain, */*', 'Authorization': token },
+      body: JSON.stringify(body)
+    });
+    if (r.failed || r.status >= 400) {
+      return res.status(r.status || 502).json({ error: 'Portal refused the rename', details: r.body });
+    }
+    if (!portalSaysSuccess(r.body)) {
+      return res.status(502).json({ error: 'Rename did not report success', details: r.body });
+    }
+    console.log('[QB-RENAME] ' + qb_id + ' -> ' + qb_name);
+    res.json({ ok: true, qb_id, qb_name, details: r.body });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Rename failed', details: err.message });
+  }
+});
+
+// POST /api/questions/bulk-delete  { questions: [{ q_id, question_type }, ...] }
+// Upstream: DELETE https://api.examly.io/api/delete_questionBulk, CONFIRMED from a
+// capture: the body is a JSON ARRAY of questions, [{ q_id, question_type, ... }].
+// The capture showed q_id and question_type and was cut off after them; only
+// those two are sent. A missing required field gets a 400 that names it, and
+// nothing is deleted. Confirmed reply:
+//   { success: true, message: "Question successfully deleted", Notdeletable: [] }
+// Notdeletable lists the questions the portal refused (passed back as ids).
+const EXAMLY_QUESTION_BULK_DELETE_API = 'https://api.examly.io/api/delete_questionBulk';
+app.post('/api/questions/bulk-delete', async (req, res) => {
+  try {
+    const token = req.headers['authorization'];
+    if (!token) return res.status(400).json({ error: 'Missing Authorization header' });
+    const list = (req.body || {}).questions;
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!Array.isArray(list) || !list.length) return res.status(400).json({ error: '"questions" must be a non-empty array' });
+    if (list.length > 50) return res.status(400).json({ error: 'At most 50 questions per call' });
+    if (!list.every(q => q && UUID.test(String(q.q_id)) && typeof q.question_type === 'string' && q.question_type)) {
+      return res.status(400).json({ error: 'Every question needs a q_id (UUID) and a question_type' });
+    }
+    const body = list.map(q => ({ q_id: q.q_id, question_type: q.question_type }));
+    const r = await callUpstream(EXAMLY_QUESTION_BULK_DELETE_API, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/plain, */*', 'Authorization': token },
+      body: JSON.stringify(body)
+    });
+    if (r.failed || r.status >= 400) {
+      return res.status(r.status || 502).json({ error: 'Portal refused the delete', deleted: 0, details: r.body });
+    }
+    if (!portalSaysSuccess(r.body)) {
+      return res.status(502).json({ error: 'Delete did not report success', deleted: 0, details: r.body });
+    }
+    const nd = (r.body.Notdeletable || (r.body.data && r.body.data.Notdeletable) || [])
+      .map(x => (x && typeof x === 'object') ? (x.q_id || x.id) : x).filter(Boolean).map(String);
+    console.log('[Q-DELETE] ' + (body.length - nd.length) + ' of ' + body.length + ' question(s)' + (nd.length ? ', refused: ' + nd.join(',') : ''));
+    res.json({ ok: true, deleted: body.length - nd.length, notDeletable: nd, details: r.body });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Question delete failed', deleted: 0, details: err.message });
+  }
+});
+
+// POST /api/qb/bulk-delete  { ids: [qb_id...], department_id: [...] }
+// Upstream: POST /api/v2/questionbanks/bulkDelete. Confirmed from a capture:
+// the body is the bank-list filter plus `ids`. createdBy must be left out
+// (null gets a 400), and an empty search is refused too, so neither is sent.
+// Confirmed reply: { statusCode: 200, data: { success: true, message: "Question Banks Successfully Deleted" } }
+// Deleting cannot be undone: the client confirms first and re-checks counts.
+const EXAMLY_QB_BULK_DELETE_API = 'https://api.examly.io/api/v2/questionbanks/bulkDelete';
+app.post('/api/qb/bulk-delete', async (req, res) => {
+  try {
+    const token = req.headers['authorization'];
+    if (!token) return res.status(400).json({ error: 'Missing Authorization header' });
+    const { ids, department_id } = req.body || {};
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!Array.isArray(ids) || !ids.length) return res.status(400).json({ error: '"ids" must be a non-empty array' });
+    if (ids.length > 50) return res.status(400).json({ error: 'At most 50 banks per call' });
+    if (!ids.every(id => UUID.test(String(id)))) return res.status(400).json({ error: 'Every id must be a bank id (UUID)' });
+    if (!Array.isArray(department_id) || !department_id.length) return res.status(400).json({ error: '"department_id" is required' });
+
+    const body = {
+      branch_id: 'all', page: 1, limit: 25, visibility: 'All',
+      mainDepartmentUser: true, department_id, ids
+    };
+    const r = await callUpstream(EXAMLY_QB_BULK_DELETE_API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/plain, */*', 'Authorization': token },
+      body: JSON.stringify(body)
+    });
+    if (r.failed || r.status >= 400) {
+      return res.status(r.status || 502).json({ error: 'Portal refused the delete', deleted: 0, details: r.body });
+    }
+    if (!portalSaysSuccess(r.body)) {
+      return res.status(502).json({ error: 'Delete did not report success', deleted: 0, details: r.body });
+    }
+    console.log('[QB-DELETE] ' + ids.length + ' bank(s): ' + ids.join(','));
+    res.json({ ok: true, deleted: ids.length, ids, details: r.body });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Delete failed', deleted: 0, details: err.message });
+  }
+});
+
+
 // ---- Serve the built React app from this same process ----
 //
 // One Render service instead of two: no CORS, no second URL, and the free
@@ -1826,6 +2157,7 @@ if (fs.existsSync(CLIENT_DIST)) {
 } else {
   console.log('No client build found at ' + CLIENT_DIST + ' — API only (run the Vite dev server for the UI).');
 }
+
 
 // Render supplies PORT; 3000 locally.
 const PORT = process.env.PORT || 3000;

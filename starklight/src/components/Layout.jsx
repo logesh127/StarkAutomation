@@ -1,17 +1,28 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ArrowLeft, ShieldCheck, LogOut, Sun, Moon, Telescope, Code2 } from 'lucide-react'
+import { ArrowLeft, ShieldCheck, LogOut, Sun, Moon, Telescope, Code2, FolderTree, Languages, Copy, ClipboardList, Wand2, FileUp, ListChecks } from 'lucide-react'
 import { useApp } from '../context/AppContext'
+import {
+  loadTestQC, loadTopicAlignment, loadSolutions,
+  loadQbOrganiser, loadTestLanguages, loadCloneTest, loadManualPacking, loadSmartPacking, loadMcqUploader, loadQbTracker
+} from '../routes'
 import { useTheme } from '../context/ThemeContext'
 import LogoutOverlay from './LogoutOverlay'
 import Logo from './Logo'
 
 
 const TABS = [
-  { to: '/test-qc', label: 'Test QC', full: 'Test Quality Check', icon: ShieldCheck },
-  { to: '/topic-alignment', label: 'Topic Align', full: 'Topic Alignment', icon: Telescope },
-  { to: '/solutions', label: 'Solutions', full: 'Solution Manager', icon: Code2 }
+  { to: '/test-qc', label: 'Test QC', full: 'Test Quality Check', icon: ShieldCheck, load: loadTestQC },
+  { to: '/topic-alignment', label: 'Topic Align', full: 'Topic Alignment', icon: Telescope, load: loadTopicAlignment },
+  { to: '/solutions', label: 'Solutions', full: 'Solution Manager', icon: Code2, load: loadSolutions },
+  { to: '/qb-organiser', label: 'Organise', full: 'QB Organiser', icon: FolderTree, load: loadQbOrganiser },
+  { to: '/test-languages', label: 'Languages', full: 'Test Languages', icon: Languages, load: loadTestLanguages },
+  { to: '/clone-test', label: 'Clone', full: 'Clone Test', icon: Copy, load: loadCloneTest },
+  { to: '/manual-packing', label: 'Packing', full: 'Manual Test Packing', icon: ClipboardList, load: loadManualPacking },
+  { to: '/smart-packing', label: 'Smart Pack', full: 'Smart Test Packing', icon: Wand2, load: loadSmartPacking },
+  { to: '/mcq-uploader', label: 'MCQ Upload', full: 'MCQ Uploader', icon: FileUp, load: loadMcqUploader },
+  { to: '/qb-manager', label: 'QB Manager', full: 'QB Manager', icon: ListChecks, load: loadQbTracker }
 ]
 
 // The header mark changes with the route — a small "where am I" cue that's quicker to read
@@ -20,7 +31,16 @@ const PAGE_MARKS = [
   { match: '/test-qc/analyze', word: 'Analyzing', emoji: '🔬' },
   { match: '/test-qc', word: 'Test Quality Check', emoji: '🛡️' },
   { match: '/topic-alignment', word: 'Topic Alignment', emoji: '🔭' },
-  { match: '/solutions', word: 'Solution Manager', emoji: '💻' }
+  { match: '/solutions', word: 'Solution Manager', emoji: '💻' },
+  { match: '/qb-organiser', word: 'QB Organiser', emoji: '🗂️' },
+  { match: '/test-languages', word: 'Test Languages', emoji: '🌐' },
+  { match: '/clone-test', word: 'Clone Test', emoji: '⧉' },
+  { match: '/manual-packing/create', word: 'Building', emoji: '🧱' },
+  { match: '/manual-packing/edit', word: 'Editing', emoji: '✏️' },
+  { match: '/manual-packing', word: 'Packing', emoji: '📋' },
+  { match: '/smart-packing', word: 'Smart Packing', emoji: '🪄' },
+  { match: '/mcq-uploader', word: 'MCQ Uploader', emoji: '📝' },
+  { match: '/qb-manager', word: 'QB Manager', emoji: '📊' }
 ]
 function markFor(pathname) {
   // Emoji for the per-section marks — they were here from the start and are
@@ -115,6 +135,8 @@ export default function Layout() {
                   key={t.to}
                   to={tabTargets[t.to] || t.to}
                   title={t.full}
+                  onMouseEnter={() => t.load?.().catch(() => {})}
+                  onFocus={() => t.load?.().catch(() => {})}
                   className="relative flex items-center gap-1.5 text-sm px-2.5 py-1.5 rounded-lg transition text-muted hover-strong whitespace-nowrap"
                 >
                   {isActive && (

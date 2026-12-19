@@ -23,10 +23,27 @@ export default function TestQCAnalyzePage() {
   const [step, setStep] = useState(0)
   const [furthest, setFurthest] = useState(0)
 
+  // EVERY hook must run before the "no test open" early return below. When
+  // openTestQc flips from null to a loaded test, a hook that sits after that
+  // return would change the hook count between renders and React throws
+  // ("Rendered more hooks than during the previous render"). So all the
+  // derived state is computed unconditionally, with empty-safe fallbacks.
   const questions = openTestQc?.questions
   const { order, bySection } = useMemo(
     () => groupBySection(questions || []),
     [questions]
+  )
+
+  // Multiple sections can be worked on at once. Falls back to the first section
+  // until a choice is made, so the list is never empty on arrival.
+  const chosen = Array.isArray(openTestQc?.activeSections) ? openTestQc.activeSections : []
+  const activeSections = chosen.filter(s => order.includes(s))
+  const effectiveSections = activeSections.length ? activeSections : order.slice(0, 1)
+  const sectionKey = effectiveSections.join('|')
+  const sectionQuestions = useMemo(
+    () => effectiveSections.flatMap(s => bySection[s] || []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bySection, sectionKey]
   )
 
   if (!openTestQc) {
@@ -45,16 +62,6 @@ export default function TestQCAnalyzePage() {
   }
 
   const { testLabel, selected, topicsIncluded, topicsExcluded } = openTestQc
-  // Multiple sections can be worked on at once. Falls back to the first section until a
-  // choice is made, so the list is never empty on arrival.
-  const chosen = Array.isArray(openTestQc.activeSections) ? openTestQc.activeSections : []
-  const activeSections = chosen.filter(s => order.includes(s))
-  const effectiveSections = activeSections.length ? activeSections : order.slice(0, 1)
-  const sectionQuestions = useMemo(
-    () => effectiveSections.flatMap(s => bySection[s] || []),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [bySection, effectiveSections.join('|')]
-  )
   const sectionLabel = effectiveSections.length === 1
     ? effectiveSections[0]
     : `${effectiveSections.length} sections`

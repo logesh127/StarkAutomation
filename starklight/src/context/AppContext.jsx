@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { decodeJwtPayload } from '../lib/api'
 
 const DEFAULT_DEPT_IDS = [
   "df128e4a-e75e-426e-9d59-bff816f08a72","988be022-e14d-4662-99c0-8bef716fc826","a6d5352b-4eba-4eab-9d42-53be25022198",
@@ -17,9 +18,51 @@ const DEFAULT_DEPT_IDS = [
 
 const AppContext = createContext(null)
 
+// Sign-in is kept in this browser for one day, so a reload or a tab Chrome put to sleep
+// does not log you out. It ends after 24 hours (sooner if the portal token itself expires),
+// or when you press Log out.
+const SESSION_KEY = 'starklight-session'
+const SESSION_MS = 24 * 60 * 60 * 1000
+
+function sessionExpiry(token, savedAt) {
+  const jwtExp = Number(decodeJwtPayload(token)?.exp) * 1000
+  const dayEnd = savedAt + SESSION_MS
+  return jwtExp > 0 ? Math.min(dayEnd, jwtExp) : dayEnd
+}
+
+function loadSession() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null')
+    if (saved?.token && Date.now() < sessionExpiry(saved.token, saved.savedAt)) return saved
+    localStorage.removeItem(SESSION_KEY)
+  } catch { /* storage unavailable */ }
+  return null
+}
+
 export function AppProvider({ children }) {
-  // Token is deliberately memory-only (never persisted) — closing the tab clears it.
-  const [token, setToken] = useState('')
+  const [session, setSession] = useState(loadSession) // { token, savedAt } | null
+  const token = session?.token || ''
+  const setToken = useCallback((next) => {
+    const value = (next || '').trim()
+    const saved = value ? { token: value, savedAt: Date.now() } : null
+    try {
+      if (saved) localStorage.setItem(SESSION_KEY, JSON.stringify(saved))
+      else localStorage.removeItem(SESSION_KEY)
+    } catch { /* storage unavailable: stays signed in for this page only */ }
+    setSession(saved)
+  }, [])
+
+  // Sign out when the day is up, even if the page has been left open.
+  useEffect(() => {
+    if (!session) return
+    const end = () => setToken('')
+    const left = sessionExpiry(session.token, session.savedAt) - Date.now()
+    if (left <= 0) { end(); return }
+    const timer = setTimeout(end, Math.min(left, 2 ** 31 - 1))
+    const onWake = () => { if (!loadSession()) end() } // timers pause while a laptop sleeps
+    document.addEventListener('visibilitychange', onWake)
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', onWake) }
+  }, [session, setToken])
   const [deptIds, setDeptIds] = useState(DEFAULT_DEPT_IDS)
 
   // QC state lives here (not inside the Test QC page) so it survives navigating to Manual
@@ -46,14 +89,29 @@ export function AppProvider({ children }) {
   // verified solutions that haven't been pushed yet.
   const [forgeState, setForgeState] = useState(null)
 
+  // Manual Test Packing's in-progress build — sections, loaded question pool,
+  // removal history. Kept here so switching to another section and back does
+  // not discard a test that hasn't been saved yet.
+  const [manualPackingState, setManualPackingState] = useState(null)
+
+  // MCQ Uploader's bank, pasted questions and per-row upload results, kept
+  // here so switching sections mid-upload does not lose them.
+  const [mcqState, setMcqState] = useState(null)
+
+  // QB Tracker's filters and last scan, kept across section switches.
+  const [qbTrackerState, setQbTrackerState] = useState(null)
+
   const value = useMemo(() => ({
     token, setToken,
     deptIds, setDeptIds,
     qcResults, setQcResults,
     qcSourceLabel, noteQcSource,
     openTestQc, setOpenTestQc,
-    forgeState, setForgeState
-  }), [token, deptIds, qcResults, qcSourceLabel, noteQcSource, openTestQc, forgeState])
+    forgeState, setForgeState,
+    manualPackingState, setManualPackingState,
+    mcqState, setMcqState,
+    qbTrackerState, setQbTrackerState
+  }), [token, setToken, deptIds, qcResults, qcSourceLabel, noteQcSource, openTestQc, forgeState, manualPackingState, mcqState, qbTrackerState])
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>
 }

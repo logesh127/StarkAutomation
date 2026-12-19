@@ -536,7 +536,7 @@ export default function TopicAnalyserPage() {
               <button
                 onClick={() => analyzeAll(sectionQuestions)}
                 disabled={running || !scopeGiven}
-                className="flex items-center gap-1.5 text-sm font-semibold px-4 py-2.5 rounded-lg bg-gradient-to-r from-indigo-500 to-violet-500 hover:opacity-90 disabled:opacity-40"
+                className="press-3d flex items-center gap-1.5 text-sm font-semibold px-4 py-2.5 rounded-lg bg-gradient-to-r from-indigo-500 to-violet-500 hover:opacity-90 disabled:opacity-40"
               >
                 {running ? <Loader2 size={15} className="animate-spin" /> : <Telescope size={15} />}
                 Analyse {sectionLabel} ({sectionQuestions.length})
@@ -546,7 +546,7 @@ export default function TopicAnalyserPage() {
                   <StopCircle size={15} /> Stop
                 </button>
               )}
-              <button onClick={() => handleExport(true)} className="flex items-center gap-1.5 text-sm font-semibold px-4 py-2.5 rounded-lg bg-gradient-to-r from-emerald-600 to-green-600 hover:opacity-90">
+              <button onClick={() => handleExport(true)} className="press-3d flex items-center gap-1.5 text-sm font-semibold px-4 py-2.5 rounded-lg bg-gradient-to-r from-emerald-600 to-green-600 hover:opacity-90">
                 <FileSpreadsheet size={15} /> Export section
               </button>
               <button onClick={() => handleExport(false)} className="text-sm font-medium px-3 py-2.5 rounded-lg bg-panel bg-panel-hover text-muted">

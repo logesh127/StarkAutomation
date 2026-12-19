@@ -50,8 +50,10 @@ async function request(path, { method = 'GET', token, body } = {}) {
 export const api = {
   // ---- Question banks ----
   searchQuestionBanks: (token, body) => request('/api/questionbanks', { method: 'POST', token, body }),
-  getQuestionsForQb: (token, qbId, limit = 50) =>
-    request('/api/questions', { method: 'POST', token, body: { qb_id: qbId, type: 'Single', page: 1, limit } }),
+  // `page` matters: the endpoint is paginated, so anything that needs a whole
+  // bank has to walk the pages rather than asking for one huge limit.
+  getQuestionsForQb: (token, qbId, limit = 50, page = 1) =>
+    request('/api/questions', { method: 'POST', token, body: { qb_id: qbId, type: 'Single', page, limit } }),
 
   // ---- Tests ----
   searchTests: (token, body) => request('/api/tests/filter', { method: 'POST', token, body }),
@@ -83,11 +85,26 @@ export const api = {
   translateFragment: (token, body) => request('/api/translate-fragment', { method: 'POST', token, body }),
   // body: { solutions: [{language, code, snippet}], bestLanguage, rawQuestion }
   // — or the single-solution form { language, code, snippet, rawQuestion }.
+  // ---- QB Organiser ----
+  // Destination banks are created by hand in the portal, so there is no create
+  // call here — only the move.
+  createQb: (token, body) => request('/api/qb/create', { method: 'POST', token, body }),
+  moveQuestions: (token, body) => request('/api/qb/move', { method: 'POST', token, body }),
+  // ---- QB Tracker ----
+  renameQb: (token, qbId, body) => request(`/api/qb/rename/${encodeURIComponent(qbId)}`, { method: 'POST', token, body }),
+  bulkDeleteQbs: (token, body) => request('/api/qb/bulk-delete', { method: 'POST', token, body }),
+  // body { questions: [{ q_id, question_type }] } -> { ok, deleted, notDeletable: [q_id...] }
+  deleteQuestions: (token, body) => request('/api/questions/bulk-delete', { method: 'POST', token, body }),
+
   pushSolution: (token, qId, body) =>
     request(`/api/question-solution/${encodeURIComponent(qId)}`, { method: 'PUT', token, body }),
   packTest: (token, body) => request('/api/pack-test', { method: 'POST', token, body }),
   matchQbsAi: (token, body) => request('/api/match-qbs-ai', { method: 'POST', token, body }),
-  aptitudeDistribute: (token, body) => request('/api/aptitude-distribute', { method: 'POST', token, body })
+  aptitudeDistribute: (token, body) => request('/api/aptitude-distribute', { method: 'POST', token, body }),
+
+  // ---- MCQ Uploader ----
+  // One single-answer MCQ per call (POST /api/mcq_question/create upstream).
+  createMcq: (token, body) => request('/api/mcq/create', { method: 'POST', token, body })
 }
 
 export function decodeJwtPayload(token) {

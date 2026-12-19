@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
+    "test:mcq": "node scripts/mcq-parser.test.mjs",
+    "test:qb-tracker": "node scripts/qb-tracker.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

@@ -170,7 +170,7 @@ export default function QCResultsPanel({ questions, selected, testLabel, topicsI
           )}
           <button
             onClick={handleExport}
-            className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg bg-gradient-to-r from-emerald-600 to-green-600 hover:opacity-90"
+            className="press-3d flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg bg-gradient-to-r from-emerald-600 to-green-600 hover:opacity-90"
           >
             <FileSpreadsheet size={14} /> Export to Excel
           </button>

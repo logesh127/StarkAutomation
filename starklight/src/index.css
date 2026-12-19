@@ -255,14 +255,100 @@ button:not(:disabled):active {
   transition: background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease;
 }
 
+/* ---- Interaction polish ----
+   Small, consistent feedback on the things you click and hover most. Kept in
+   CSS rather than per-component framer-motion so it applies uniformly and
+   costs nothing at runtime. All of it is switched off by the reduced-motion
+   block below. */
+
+/* Cards that represent something openable lift very slightly on hover. */
+.lift {
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+.lift:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px -12px rgba(0, 0, 0, 0.55);
+}
+
+/* Rows in long result tables get a subtle left-edge cue on hover, which reads
+   more clearly against a dark theme than a background change alone. */
+.row-cue { position: relative; }
+.row-cue::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 2px;
+  background: var(--c-accent-pill-text);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.row-cue:hover::before { opacity: 0.7; }
+
+/* A brief highlight for a value that just changed, so an update that happens
+   while you are looking elsewhere is still noticeable when you look back. */
+@keyframes flash-in {
+  0%   { background-color: color-mix(in srgb, var(--c-accent-pill-text) 22%, transparent); }
+  100% { background-color: transparent; }
+}
+.flash { animation: flash-in 0.9s ease-out; }
+
+/* Gentle attention pull for a primary action that has just become available. */
+@keyframes ready-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0); }
+  50%      { box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.16); }
+}
+.ready { animation: ready-glow 2.2s ease-in-out infinite; }
+
+/* ---- Depth & surface ----
+   Hover feedback without perspective rotation: the tilt read as distracting
+   on dense grids and made text edges shimmer. What's left is a lift, a sheen
+   sweep, and a press that pushes into the page. All disabled under
+   reduce-motion below. */
+
+/* Sheen that sweeps across on hover — sells the surface as physical. */
+.sheen { position: relative; overflow: hidden; }
+.sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 38%, rgba(255,255,255,0.10) 50%, transparent 62%);
+  transform: translateX(-120%);
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+.sheen-host:hover .sheen::after,
+.sheen:hover::after { transform: translateX(120%); }
+
+/* Press feedback — a small inward push rather than a shrink. */
+.press-3d { transition: transform 0.12s ease; }
+.press-3d:active { transform: scale(0.985) translateY(1px); }
+
 /* Respect the OS "reduce motion" setting. The app leans on framer-motion
    throughout; this switches off the purely decorative looping animations
    (the login aurora, the mark's float and halo) while leaving functional
    transitions alone. The stylesheet previously honoured this setting
    nowhere at all. */
 @media (prefers-reduced-motion: reduce) {
-  .motion-decorative {
+  .motion-decorative,
+  .lift,
+  .row-cue::before,
+  .flash,
+  .ready,
+  .sheen::after,
+  .press-3d {
     animation: none !important;
     transition: none !important;
   }
+  .lift:hover { transform: none; box-shadow: none; }
+  .sheen-host:hover .sheen::after,
+  .sheen:hover::after { transform: translateX(-120%); }
+  .press-3d:active { transform: none; }
 }
+
+/* Native form controls (the date picker's calendar icon and popup, select
+   menus, scrollbars) follow the theme. Without this the browser draws them for
+   a light page, so the calendar icon was black on the dark inputs: invisible. */
+:root { color-scheme: dark; }
+html.light { color-scheme: light; }
+input[type="date"] { cursor: pointer; }
+input[type="date"]::-webkit-calendar-picker-indicator { cursor: pointer; opacity: 0.8; }
